@@ -1,0 +1,75 @@
+# Render Blueprint for this repo.
+# Free plan only: no card, no paid add-ons, no persistent disk.
+services:
+  - type: web
+    name: ibrahim-wa-ai-agent
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeploy: true
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: NODE_ENV
+        value: production
+      - key: TIMEZONE
+        value: Asia/Karachi
+      - key: DATA_DIR
+        value: data
+      - key: DRY_RUN
+        value: false
+      - key: ALLOW_UNSIGNED_WEBHOOK
+        value: false
+      - key: GRAPH_API_VERSION
+        value: v23.0
+      - key: GRAPH_BASE_URL
+        value: https://graph.facebook.com
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_FALLBACK_PROVIDER
+        value: gemini
+      - key: GROQ_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GEMINI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: OWNER_NAME
+        value: Ibrahim Umer
+      - key: OWNER_INSTANT_ALERTS
+        value: true
+      - key: OWNER_WINDOW_HOURS
+        value: 24
+      - key: DIGEST_INTERVAL_MINUTES
+        value: 0
+      - key: REPLY_MAX_CHARS
+        value: 320
+      - key: REPLY_MAX_LINES
+        value: 3
+      - key: SAFE_HOLDING_REPLY
+        value: abhi thoda busy hun yaar, thodi der mein khud reply karta hun
+      # ---- secrets: Render asks for these in the dashboard, never commit them ----
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: OWNER_WA_NUMBER
+        sync: false
+      - key: IMPORTANT_CONTACTS
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
