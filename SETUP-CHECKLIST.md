@@ -48,27 +48,28 @@ Tick each box. Only you can do these steps. Nothing here needs a bank card.
 - [ ] **Gemini**: created a key at <https://aistudio.google.com/apikey> (no card,
       and Google may use free-tier prompts to improve its products).
 
-## 6. Render
+## 6. Vercel (free, no card)
 
 - [ ] Pushed the repo to `https://github.com/omer266/wa-ai-agent` and confirmed
-      that `.env` is **not** on GitHub. (See `DEPLOY-RENDER.md`.)
-- [ ] Created a free Render account with GitHub (no card).
-- [ ] **New → Blueprint** → picked the repo → Render read `render.yaml`.
-- [ ] Entered all secret environment variables in the dashboard.
-- [ ] Waited for status **Live**.
-- [ ] Opened `https://YOUR-URL.onrender.com/health` and saw `"ok":true`
-      and `"problems":[]`.
+      that `.env` is **not** on GitHub. (See `DEPLOY-VERCEL.md`.)
+- [ ] Created a free Vercel account with GitHub (Hobby plan, no card).
+- [ ] **Add New… → Project** → imported `omer266/wa-ai-agent`.
+- [ ] Framework preset: **Other**. Build settings: defaults.
+- [ ] Entered all secret environment variables in the project settings.
+- [ ] Clicked **Deploy** and waited for **Congratulations**.
+- [ ] Opened `https://YOUR-URL.vercel.app/health` and saw `"ok":true`,
+      `"serverless":true` and `"problems":[]`.
 
-## 7. Connect WhatsApp to Render
+## 7. Connect WhatsApp to Vercel
 
 - [ ] Meta → **WhatsApp → Configuration → Webhook → Edit**.
-- [ ] Callback URL: `https://YOUR-URL.onrender.com/webhook`.
+- [ ] Callback URL: `https://YOUR-URL.vercel.app/webhook`.
 - [ ] Verify token: the exact `WHATSAPP_VERIFY_TOKEN` value.
 - [ ] Clicked **Verify and save** successfully.
 - [ ] Subscribed to the **messages** webhook field.
 - [ ] Added my own number as a test recipient in **API Setup** and verified it.
 - [ ] Sent a test message to the bot number and got a reply.
-- [ ] Render logs show `[agent] replied`.
+- [ ] Vercel logs (Deployments → Functions) show `[agent] replied`.
 - [ ] Opened `/admin/digest?token=MY_ADMIN_TOKEN` and saw the test message.
 
 ## 8. After the first success
@@ -76,10 +77,10 @@ Tick each box. Only you can do these steps. Nothing here needs a bank card.
 - [ ] Added the people who must always get a holding reply to
       `IMPORTANT_CONTACTS` (comma separated numbers), if any.
 - [ ] Sent `digest` from my own phone to the bot number and got the digest.
-- [ ] Read the "no disk" limitation in `DEPLOY-RENDER.md` and decided:
-      stay on free (memory can reset) or move to a paid disk / home machine later.
+- [ ] Read "What Vercel cannot keep" in `DEPLOY-VERCEL.md` and decided:
+      stay on Hobby (memory can reset) or move to a home machine / paid plan later.
 - [ ] Checked that the agent answers in my style. If not, edit `src/persona.js`
-      on GitHub; Render redeploys by itself.
+      on GitHub; Vercel redeploys by itself.
 
 ---
 
@@ -97,11 +98,11 @@ screenshot, a GitHub file, a public repo, a video, or a message to a "helper".
 - `WHATSAPP_VERIFY_TOKEN` (less dangerous, but keep it private too)
 - the **6-digit two-step PIN** of the WhatsApp number
 - your GitHub **personal access token**
-- your Render account password
+- your Vercel account password
 
 If one of them leaks: delete the key in the provider dashboard, make a new one,
-update Render, and save. For the WhatsApp token, revoke it in Business settings
+update it in Vercel, and redeploy. For the WhatsApp token, revoke it in Business
 and generate a new one.
 
-Safe to share: the Render URL, the bot's phone number, and the names of the
+Safe to share: the Vercel URL, the bot's phone number, and the names of the
 environment variables. Never the values.
