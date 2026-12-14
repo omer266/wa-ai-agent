@@ -10,18 +10,21 @@ he missed waits for him in a digest.
   Both have free API tiers and need no card. Change either with env vars.
 - Runs with `npm install` and `npm start`. No native modules, no database server,
   one dependency (Express). Node is pinned to 24.22.1.
-- Ready for Render's free plan: `render.yaml` blueprint, `/health` check, and a
-  disk-backed queue so a cold start does not lose a message.
+- Ready for **Vercel Hobby** (free, no card): one function in `api/index.js`, a
+  `vercel.json`, the `/health` check, and a state backend that uses memory when
+  there is no disk. The normal `npm start` listener stays for local runs.
 
-Guides: **[DEPLOY-RENDER.md](DEPLOY-RENDER.md)** (deploy, step by step) ·
+Guide: **[DEPLOY-VERCEL.md](DEPLOY-VERCEL.md)** (deploy, step by step) ·
 **[SETUP-CHECKLIST.md](SETUP-CHECKLIST.md)** (the Meta steps only you can do).
+Render is not used: it asks for a card at sign-up (`DEPLOY-RENDER.md` is kept as
+an old guide).
 
 ```
 incoming WhatsApp message
         |
   POST /webhook  (signature check)
         |
-  queue.json     (message saved to disk first)
+  work queue     (file locally, memory on Vercel)
         |
   200 to Meta    (fast)
         |
@@ -39,10 +42,12 @@ incoming WhatsApp message
 
 1. **Webhook** – `GET /webhook` answers Meta's verification handshake.
    `POST /webhook` checks `X-Hub-Signature-256` against `WHATSAPP_APP_SECRET`,
-   writes each message to `data/queue.json`, then answers Meta with 200. The
-   queue is processed after the response and replayed on the next start, so a
-   restart or a slow cold start does not drop a message. Duplicate message ids
-   are ignored, both in the queue and in the store.
+   then queues each message. On a normal server the queue is `data/queue.json`:
+   it is written before the 200, and replayed on the next start, so a restart
+   does not drop a message. On Vercel there is no disk: the queue is memory, the
+   200 goes out at once and the reply is finished in the same function call
+   (`waitUntil` when the host provides it). Duplicate message ids are ignored in
+   both places.
 2. **Agent** – builds a system prompt from his persona, the contact's memory and
    the owner rules, asks the model for a short "thought" plus the reply, sends it.
 3. **Hard rules in code** (not only in the prompt):
@@ -58,7 +63,9 @@ incoming WhatsApp message
    - replies are trimmed to `REPLY_MAX_LINES` lines and `REPLY_MAX_CHARS`
      characters.
 4. **Memory** – `data/state.json`: per-contact name, first/last seen, last 10
-   messages, last reply. The prompt includes that chat history.
+   messages, last reply. The prompt includes that chat history. The store talks
+   to a small backend (`src/persistence.js`): a JSON file, or memory when there
+   is no disk. A Vercel KV or Upstash Redis backend would be one new file there.
 5. **Digest** – `GET /admin/digest` (admin token) lists who messaged, what they
    wanted, what the agent replied, and which messages need his own answer.
    Texting `digest` from his own number sends the same digest to him and marks
@@ -77,8 +84,8 @@ npm start
 ```
 
 The server starts without secrets and never crashes on bad config: `/health`
-lists what is missing. It returns 200 with no token, so Render and uptime pingers
-can use it.
+lists what is missing. It returns 200 with no token, so uptime pingers can use
+it.
 
 Local try-out with no WhatsApp and no AI key (fake model, dry run):
 
@@ -104,12 +111,13 @@ curl -X POST localhost:3000/admin/simulate \
 npm test
 ```
 
-26 tests, all offline and with mocked WhatsApp/AI: signature check (valid /
+27 tests, all offline and with mocked WhatsApp/AI: signature check (valid /
 wrong / missing), GET handshake, dedupe, ignore non-text, reply path, holding
 replies for money and important contacts, blocked unsafe AI output, AI failure
 fallback, owner rules, digest, prompt memory, trimming, the policy helpers, the
 disk queue (persistence, dedupe, corrupt file, replay after restart), a corrupt
-state file, and `/health` without any secret.
+state file, `/health` without any secret, and the Vercel entry `api/index.js`
+answering `/health` and the webhook check with a memory store and no disk write.
 
 ## Configuration
 
@@ -130,6 +138,7 @@ All settings live in `.env` (see `.env.example`). Important ones:
 | `ADMIN_TOKEN` | Long random string for `/admin/*`. |
 | `DRY_RUN` | `true` = never send anything. |
 | `OWNER_INSTANT_ALERTS` | Send a short alert (only inside the 24h window). |
+| `SERVERLESS` / `STATE_STORE` | Set automatically on Vercel. `memory` = no disk. |
 
 Personality lives in `src/persona.js`: style, hard rules, examples. Keep the
 style block short — the limits in `policy.js` and `config.js` are what really
@@ -215,10 +224,10 @@ provider page before you commit.
 
 | Option | Free? | Limits | Good for |
 | --- | --- | --- | --- |
-| **Render** free web service | Yes, no card | 512 MB RAM, 750 instance-hours/month, **sleeps after 15 min idle**, ~1 min cold start, **no persistent disk** | First test |
+| **Vercel Hobby** (serverless) | Yes, no card | 60 s max per function, **no disk** (state in memory), **personal, non-commercial use only** | **Start here** |
+| Render free web service | No: asks for a card at sign-up (2026) | 512 MB RAM, sleeps after 15 min, no persistent disk | Not available without a card |
 | **Old laptop / PC at home** + Cloudflare Tunnel (free) | Yes | Needs a machine that stays on and electricity | **Real use** — state survives, no sleep |
 | **Old Android phone** with Termux | Yes | Battery/heat, same idea as the laptop | Real use if no PC |
-| Vercel Hobby (serverless) | Yes, no card | No long-running server, no local disk, non-commercial only, needs code changes + external store | Not as written |
 | Railway free | No (only $1/month credit after a 30-day trial) | Cannot run 24/7 | No |
 | Koyeb free | Card + $29 hold | Scales to zero after 1 h idle | Not possible without a card |
 | Fly.io | New accounts: 7-day trial only | — | No |
@@ -226,12 +235,13 @@ provider page before you commit.
 
 Notes that matter:
 
-- **Render sleeps.** A sleeping server delays messages. Meta retries the
-  webhook, and this server queues each message to disk before answering, so the
-  message is answered when the service wakes. A free uptime pinger (UptimeRobot,
-  5-minute checks) keeps it awake, but one service already uses most of the 750
-  hours, and the local `data/` folder is wiped on every restart or deploy. Use
-  Render to try it; keep the real one at home if the memory matters.
+- **Vercel cold starts.** A function is created on demand. The first request
+  after a quiet period takes a few seconds; after that replies are fast. Meta may
+  retry a slow webhook, and duplicate message ids are ignored, so a retry never
+  doubles a reply.
+- **A Vercel function has no disk.** Contact memory, per-contact rules and the
+  pending digest live in memory and reset when the instance stops. Replies and
+  `/admin/digest` keep working. See below for what to do if the memory matters.
 - **WhatsApp itself is no longer fully free forever.** Since 1 October 2026 Meta
   gives **1,000 free service messages per month per business number** (messages
   inside the 24-hour window that the customer opened). After that Meta charges
@@ -251,42 +261,49 @@ Notes that matter:
 - Model ids change. If you see a 404 model error, check the provider's model
   list and update `GROQ_MODEL` / `GEMINI_MODEL`.
 
-## Deploy on Render (free)
+## Deploy on Vercel Hobby (free, no card)
 
-`render.yaml` is the blueprint: one free web service, Node runtime, region
-Singapore, `npm ci` + `npm start`, health check `/health`, auto-deploy from
-`main`, and every secret marked `sync: false` so Render asks for it in the
-dashboard instead of reading it from git.
+`api/index.js` exports the Express app, `vercel.json` sends every path to it and
+caps the function at 60 seconds. No listener and no `PORT` there; `npm start`
+still starts the normal server locally.
 
 Full click-by-click instructions, the env var list and troubleshooting are in
-**[DEPLOY-RENDER.md](DEPLOY-RENDER.md)**. Short version:
+**[DEPLOY-VERCEL.md](DEPLOY-VERCEL.md)**. Short version:
 
 1. Push to `github.com/omer266/wa-ai-agent` (check `.env` is not included).
-2. Render → **New → Blueprint** → pick the repo → fill the secrets → **Apply**.
-3. Copy `https://YOUR-URL.onrender.com` and use
-   `https://YOUR-URL.onrender.com/webhook` in Meta → WhatsApp → Configuration.
-4. Subscribe to the **messages** field, send a test message, check the logs for
-   `[agent] replied`.
+2. <https://vercel.com> → **Sign Up** with GitHub (Hobby, no card) →
+   **Add New… → Project** → import the repo → framework preset **Other**.
+3. Add the environment variables, click **Deploy**.
+4. Copy `https://YOUR-URL.vercel.app` and use
+   `https://YOUR-URL.vercel.app/webhook` in Meta → WhatsApp → Configuration.
+5. Subscribe to the **messages** field, send a test message, check
+   **Deployments → Functions** logs for `[agent] replied`.
+
+**Honest note:** Vercel Hobby is for personal, non-commercial use. A real
+business should move to a paid plan or an always-on machine later.
 
 ### The one big limitation: no disk on the free plan
 
-Render's free plan gives the service a temporary filesystem. Every deploy,
-restart or wake-from-sleep rebuild wipes `data/`. That removes the contact
-memory, the not-yet-delivered digest, the contact rules, and any message that was
-queued but not answered. The code is built for this: a missing or corrupt
-`data/` file starts a clean state, never a crash. But lost messages cannot be
-recovered.
+A Vercel function gets no writable disk. This project therefore keeps state in
+memory (`STATE_STORE=memory`, picked automatically from `VERCEL=1`). The state
+lasts while the function instance is warm, then it is gone. So:
 
-What you gain by moving later to a paid Render instance with a small persistent
-disk (mount it at `/data` and set `DATA_DIR=/data`), or to an always-on home
-machine with a free Cloudflare Tunnel:
+- a reply is always sent, because it does not need the store,
+- the **pending digest** can be lost before Ibrahim reads it,
+- **contact memory** and **contact rules** can reset.
+
+Nothing crashes when the store is empty: a missing state starts clean.
+
+What you gain by moving to an always-on machine (a laptop, a small VPS, an old
+Android phone) with `STATE_STORE=file`:
 
 - contact memory and the digest survive restarts,
-- no 15-minute sleep and no cold-start delay,
-- no 750 instance-hour monthly limit,
-- queued messages are never lost on a restart.
+- no cold start,
+- the queue on disk protects a message during a deploy.
 
-The code does not change. Only `DATA_DIR` and where it runs.
+The code does not change. Only `STATE_STORE` and where it runs. A later step can
+add Vercel KV or Upstash Redis instead: `src/persistence.js` is the one file to
+extend, and the rest of the code does not change.
 
 ## Security notes
 
@@ -308,7 +325,7 @@ The code does not change. Only `DATA_DIR` and where it runs.
 - One WhatsApp number per process. Multi-number support would need a store key
   per phone number id.
 - Memory is a JSON file, not a database. Fine for one number, not for a team.
-- On the free plan, `data/` is wiped on restart (see above). The queue protects
-  an in-flight message on a crash or slow start, not a full instance rebuild.
-- Cold start: one dependency and a lazy AI client, so boot is fast, but Render's
-  free service still needs some seconds to wake.
+- On Vercel, state is memory only (see above). The queue there protects nothing
+  across requests; the reply is finished inside the same request instead.
+- Cold start: one dependency and a lazy AI client, so boot is fast, but a Vercel
+  function still needs a few seconds to start after a quiet period.
