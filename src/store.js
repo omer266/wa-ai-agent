@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { createFilePersistence } from './persistence.js';
 
 const SEEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const HISTORY_LIMIT = 24;
@@ -20,32 +19,31 @@ function emptyState() {
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 /**
- * Small JSON store. One file, atomic writes.
+ * Small contact/event store on top of a persistence backend (see persistence.js).
  *
- * Fail-safe by design: a missing, empty or corrupt file starts a clean state
- * and never crashes the server. On Render's free plan the disk is wiped on
- * restart, so this is the normal path there, not an error.
+ * Fail-safe by design: a missing, empty or corrupt state starts a clean state
+ * and never crashes the server. On a host without a disk the backend keeps the
+ * state in memory, so an empty store is the normal path there, not an error.
  */
 export class Store {
-  constructor(dataDir, { logger = console } = {}) {
-    this.dir = dataDir;
-    this.file = path.join(dataDir, 'state.json');
+  constructor(dataDir, { logger = console, persistence } = {}) {
     this.logger = logger;
+    this.persistence = persistence || createFilePersistence(dataDir, { logger, name: 'state.json' });
+    this.kind = this.persistence.kind;
     this.state = this.#load();
   }
 
   #load() {
     let parsed;
     try {
-      parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      parsed = this.persistence.load();
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        this.logger.warn?.(`[store] state file unreadable, starting clean: ${error.message}`);
-      }
+      this.logger.warn?.(`[store] state unreadable, starting clean: ${error.message}`);
       return emptyState();
     }
+    if (parsed === null || parsed === undefined) return emptyState();
     if (!isPlainObject(parsed)) {
-      this.logger.warn?.('[store] state file is not an object, starting clean');
+      this.logger.warn?.('[store] state is not an object, starting clean');
       return emptyState();
     }
 
@@ -77,12 +75,12 @@ export class Store {
 
   save() {
     try {
-      fs.mkdirSync(this.dir, { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2));
-      fs.renameSync(tmp, this.file);
+      const result = this.persistence.save(this.state);
+      // A remote backend (KV, Redis) may be async. Never block a reply on it.
+      if (result && typeof result.then === 'function') {
+        result.catch((error) => this.logger.warn?.(`[store] background save failed: ${error.message}`));
+      }
     } catch (error) {
-      // Read-only or full disk: keep answering with in-memory state.
       this.logger.warn?.(`[store] could not save state: ${error.message}`);
     }
   }
