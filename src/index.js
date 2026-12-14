@@ -13,8 +13,9 @@ const server = app.listen(config.port, '0.0.0.0', () => {
   console.log(`whatsapp agent listening on http://0.0.0.0:${config.port}`);
   console.log('webhook path: /webhook   health: /health');
   console.log(`AI order: ${config.ai.provider} -> ${config.ai.fallback || 'none'}   dry run: ${config.dryRun}`);
-  console.log(`data dir: ${config.dataDir}`);
+  console.log(`data dir: ${config.dataDir}   state store: ${store.kind}`);
   for (const problem of config.problems) console.warn(`[config] ${problem}`);
+  for (const warning of config.warnings) console.warn(`[config] ${warning}`);
   if (queue.size()) console.log(`[queue] ${queue.size()} message(s) left from the last run, processing now`);
 });
 
