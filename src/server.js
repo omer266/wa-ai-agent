@@ -7,6 +7,7 @@ import { createWhatsApp } from './whatsapp.js';
 import { createAgent } from './agent.js';
 import { buildDigest } from './digest.js';
 import { WorkQueue } from './queue.js';
+import { createPersistence } from './persistence.js';
 import { verifySignature, extractIncoming } from './webhook.js';
 
 const safeEqual = (a = '', b = '') => {
@@ -20,10 +21,20 @@ const MAX_ATTEMPTS = 5;
 const RETRY_DELAY_MS = 15000;
 
 export function createApp({ config, logger = console, deps = {} }) {
-  const store = deps.store || new Store(config.dataDir, { logger });
-  const rules = deps.rules || new RulesStore(config.dataDir, { logger });
+  const store =
+    deps.store ||
+    new Store(config.dataDir, {
+      logger,
+      persistence: deps.persistence || createPersistence({ config, logger, name: 'state.json' }),
+    });
+  const rules =
+    deps.rules ||
+    new RulesStore(config.dataDir, {
+      logger,
+      persistence: createPersistence({ config, logger, name: 'rules.json' }),
+    });
   const whatsapp = deps.whatsapp || createWhatsApp({ config, logger });
-  const queue = deps.queue || new WorkQueue(config.dataDir, { logger });
+  const queue = deps.queue || new WorkQueue(config.dataDir, { logger, durable: config.durable });
 
   // Lazy AI: nothing is created until the first message needs a reply.
   let aiClient = deps.ai || null;
@@ -109,6 +120,18 @@ export function createApp({ config, logger = console, deps = {} }) {
     await drainQueue();
   };
 
+  // A serverless host stops the function after the response unless it provides
+  // waitUntil. Load it lazily: it is optional, and only used there.
+  let waitUntilPromise = null;
+  function loadWaitUntil() {
+    if (!waitUntilPromise) {
+      waitUntilPromise = import('@vercel/functions')
+        .then((mod) => (typeof mod.waitUntil === 'function' ? mod.waitUntil : null))
+        .catch(() => null);
+    }
+    return waitUntilPromise;
+  }
+
   // ---------- webhook ----------
   app.get('/webhook', (req, res) => {
     const mode = req.query['hub.mode'];
@@ -122,7 +145,7 @@ export function createApp({ config, logger = console, deps = {} }) {
     return res.sendStatus(403);
   });
 
-  app.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
+  app.post('/webhook', express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
     const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
     const signature = req.get('x-hub-signature-256') || '';
     const signed = config.whatsapp.appSecret
@@ -142,8 +165,9 @@ export function createApp({ config, logger = console, deps = {} }) {
       return res.sendStatus(400);
     }
 
-    // Save every inbound message to disk first, then answer Meta fast.
-    // Slow work (AI + reply) happens after the response, from the queue.
+    // Put every inbound message in the queue first, then answer Meta.
+    // On a normal server the queue is on disk and the slow work runs after the
+    // response; on a serverless host it runs inside this same request.
     let queued = 0;
     try {
       for (const incoming of extractIncoming(payload)) {
@@ -153,9 +177,40 @@ export function createApp({ config, logger = console, deps = {} }) {
       logger.error?.(`[webhook] could not queue message: ${error.message}`);
     }
 
-    res.sendStatus(200);
-    if (queued) track(drainQueue());
-    return undefined;
+    const work = queued ? drainQueue() : null;
+
+    try {
+      if (!work) return res.sendStatus(200);
+
+      if (!config.serverless) {
+        // Long-running process: answer Meta now, work in the background.
+        res.sendStatus(200);
+        track(work);
+        return undefined;
+      }
+
+      // Serverless: give the work to waitUntil when the host has it, so the
+      // fast 200 stays and the function lives until the reply is sent. Without
+      // waitUntil, finish the reply before the 200: slower, but never dropped.
+      const waitUntil = await loadWaitUntil();
+      if (waitUntil) {
+        res.sendStatus(200);
+        try {
+          waitUntil(work);
+        } catch (error) {
+          logger.warn?.(`[serverless] waitUntil refused, finishing inline: ${error.message}`);
+          await work;
+        }
+        return undefined;
+      }
+
+      await work;
+      return res.sendStatus(200);
+    } catch (error) {
+      logger.error?.(`[webhook] reply work failed: ${error.stack || error.message}`);
+      if (!res.headersSent) res.sendStatus(200);
+      return undefined;
+    }
   });
 
   // ---------- admin ----------
@@ -166,11 +221,13 @@ export function createApp({ config, logger = console, deps = {} }) {
     return next();
   };
 
-  // No secret needed: Render and uptime pingers use this.
+  // No secret needed: the host and uptime pingers use this.
   app.get('/health', (req, res) => {
     res.json({
       ok: true,
       uptimeSeconds: Math.round(process.uptime()),
+      serverless: config.serverless,
+      stateStore: store.kind,
       dryRun: config.dryRun,
       aiProviders: typeof ai.providerOrder === 'function' ? ai.providerOrder() : [],
       configured: {
@@ -182,6 +239,7 @@ export function createApp({ config, logger = console, deps = {} }) {
         adminToken: Boolean(config.adminToken),
       },
       problems: config.problems,
+      warnings: config.warnings || [],
       queue: queue.size(),
       pendingEvents: store.pendingEvents().length,
       contacts: store.contacts().length,
