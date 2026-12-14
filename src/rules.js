@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { createFilePersistence } from './persistence.js';
 
 /**
  * Owner corrections: per-contact rules. Edit data/rules.json by hand or use
@@ -17,23 +16,22 @@ import path from 'node:path';
  *   }
  * }
  *
- * A missing or broken file means "no rules", never a crash.
+ * A missing or broken file means "no rules", never a crash. On a host without
+ * a disk the rules live in memory only.
  */
 export class RulesStore {
-  constructor(dataDir, { logger = console } = {}) {
-    this.file = path.join(dataDir, 'rules.json');
+  constructor(dataDir, { logger = console, persistence } = {}) {
     this.logger = logger;
+    this.persistence = persistence || createFilePersistence(dataDir, { logger, name: 'rules.json' });
     this.rules = this.#load();
   }
 
   #load() {
     let parsed;
     try {
-      parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      parsed = this.persistence.load();
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        this.logger.warn?.(`[rules] rules file unreadable, ignoring it: ${error.message}`);
-      }
+      this.logger.warn?.(`[rules] rules unreadable, ignoring them: ${error.message}`);
       return { contacts: {} };
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { contacts: {} };
@@ -42,10 +40,10 @@ export class RulesStore {
 
   save() {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.rules, null, 2));
-      fs.renameSync(tmp, this.file);
+      const result = this.persistence.save(this.rules);
+      if (result && typeof result.then === 'function') {
+        result.catch((error) => this.logger.warn?.(`[rules] background save failed: ${error.message}`));
+      }
     } catch (error) {
       this.logger.warn?.(`[rules] could not save rules: ${error.message}`);
     }

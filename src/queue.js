@@ -9,20 +9,23 @@ import path from 'node:path';
  * still on disk and is processed on the next start. Jobs are keyed by WhatsApp
  * message id, so duplicate deliveries are ignored.
  *
- * On Render's free plan the disk is not persistent, so this protects against a
- * crash or a slow cold start, not against a full rebuild of the service.
+ * On a host without a writable disk set `durable: false`: the queue then keeps
+ * jobs in memory only, and the webhook finishes the reply inside the same
+ * request. Nothing is written, and nothing is lost that could have been saved.
  */
 export class WorkQueue {
-  constructor(dataDir, { logger = console, maxJobs = 500 } = {}) {
+  constructor(dataDir, { logger = console, maxJobs = 500, durable = true } = {}) {
     this.dir = dataDir;
     this.file = path.join(dataDir, 'queue.json');
     this.logger = logger;
     this.maxJobs = maxJobs;
+    this.durable = durable;
     this.jobs = [];
     this.#load();
   }
 
   #load() {
+    if (!this.durable) return;
     let parsed;
     try {
       parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -44,6 +47,7 @@ export class WorkQueue {
   }
 
   persist() {
+    if (!this.durable) return;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       const tmp = `${this.file}.tmp`;
