@@ -1,5 +1,14 @@
 # Deploy on Render (free plan) — step by step
 
+> **Do not use this guide any more.** Render now asks for a bank card at
+> sign-up, and the owner has no card. Use **[DEPLOY-VERCEL.md](DEPLOY-VERCEL.md)**
+> instead: Vercel Hobby is free, needs no card, and this repository is ready for
+> it. This page is kept only as a record.
+>
+> The `render.yaml` blueprint still works if Render is an option for you later.
+> You will also need a small code change: Render gives a temp disk, so the state
+> store uses `STATE_STORE=file` there, which is already the default.
+
 Follow this in order. Do not skip steps. You need about 30–40 minutes.
 
 You will end with:
