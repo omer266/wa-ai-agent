@@ -47,8 +47,16 @@ export function loadConfig(env = process.env) {
   const provider = (env.AI_PROVIDER || 'groq').toLowerCase();
   const fallback = (env.AI_FALLBACK_PROVIDER ?? 'gemini').toLowerCase();
 
+  // Vercel sets VERCEL=1 for every function. SERVERLESS=true does the same on
+  // any other function host. Nothing is written to disk in that mode.
+  const serverless = asBool(env.VERCEL, false) || asBool(env.SERVERLESS, false);
+  const storeMode = (env.STATE_STORE || '').toLowerCase();
+  const durable = storeMode === 'file' ? true : storeMode === 'memory' ? false : !serverless;
+
   const config = {
     root: ROOT,
+    serverless,
+    durable,
     port: asNumber(env.PORT, 3000),
     dataDir: path.resolve(ROOT, env.DATA_DIR || 'data'),
     timezone: env.TIMEZONE || 'Asia/Karachi',
@@ -71,7 +79,11 @@ export function loadConfig(env = process.env) {
     ai: {
       provider,
       fallback: fallback || null,
-      timeoutMs: asNumber(env.AI_TIMEOUT_MS, 25000),
+      // A serverless function has to finish the reply inside its time limit,
+      // so the AI call gets at most 20 seconds there.
+      timeoutMs: serverless
+        ? Math.min(asNumber(env.AI_TIMEOUT_MS, 25000), 20000)
+        : asNumber(env.AI_TIMEOUT_MS, 25000),
       maxOutputTokens: asNumber(env.AI_MAX_OUTPUT_TOKENS, 400),
       temperature: asNumber(env.AI_TEMPERATURE, 0.7),
       groq: {
@@ -99,8 +111,12 @@ export function loadConfig(env = process.env) {
   };
 
   config.problems = collectProblems(config);
+  config.warnings = serverless && !durable ? [memoryWarning] : [];
   return config;
 }
+
+const memoryWarning =
+  'Serverless mode: state is in memory only. Contact memory, rules and the pending digest reset when the function instance stops.';
 
 /** Non-fatal list of things that will not work until they are set. */
 function collectProblems(config) {
