@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { loadConfig } from '../src/config.js';
-import { createApp } from '../src/server.js';
+import { createApp } from '../src/http.js';
 
 export const silentLogger = { info() {}, warn() {}, error() {} };
 

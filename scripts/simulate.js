@@ -7,7 +7,7 @@
  */
 import crypto from 'node:crypto';
 import { loadConfig } from '../src/config.js';
-import { createApp } from '../src/server.js';
+import { createApp } from '../src/http.js';
 import { buildDigest } from '../src/digest.js';
 
 const [waId = '923001234567', text = 'yaar kal milte hain?'] = process.argv.slice(2);
